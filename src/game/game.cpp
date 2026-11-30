@@ -10352,6 +10352,14 @@ bool checkCanInitCreateMarketOffer(const std::shared_ptr<Player> &player, uint8_
 		return false;
 	}
 
+	// Taryryi World: so a linha do Camelo (vocacao base 58) pode anunciar no Market (vender ou comprar).
+	// Os outros jogadores continuam podendo aceitar as ofertas ja anunciadas.
+	if (!player->getVocation() || player->getVocation()->getBaseId() != 58) {
+		offerStatus << "Taryryi: somente a linha do Camelo pode criar ofertas no Market";
+		player->sendTextMessage(MESSAGE_FAILURE, "Somente Camelos (e as profissoes do Mercador) podem anunciar no Market.");
+		return false;
+	}
+
 	if (price == 0) {
 		offerStatus << "Failed to process price for player " << player->getName();
 		return false;
