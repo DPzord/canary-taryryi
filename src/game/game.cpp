@@ -10421,9 +10421,9 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 	}
 
 	uint64_t totalPrice = price * amount;
-	uint64_t totalFee = totalPrice * 0.02; // 2% fee
+	uint64_t totalFee = totalPrice * 8 / 100; // Taryryi: 8% (itens normais)
 	uint64_t minFee = 20; // Min fee is 20gp
-	uint64_t maxFee = std::min<uint64_t>(1000000, totalFee); // Max fee is 1kk
+	uint64_t maxFee = std::max<uint64_t>(minFee, totalFee); // Taryryi: sem teto
 	// Prevent std::clamp from hitting an invalid range (min > max), which in MSVC debug builds triggers an assertion failure
 	if (maxFee < minFee) {
 		maxFee = minFee;
