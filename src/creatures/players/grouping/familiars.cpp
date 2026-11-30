@@ -13,9 +13,23 @@
 #include "lib/di/container.hpp"
 #include "utils/pugicast.hpp"
 #include "utils/tools.hpp"
+#include "creatures/players/vocations/vocation.hpp"
 #include <creatures/creatures_definitions.hpp>
 
 std::vector<std::shared_ptr<Familiar>> familiars[VOCATION_LAST + 1];
+
+// Taryryi World: vocacoes novas (id acima de VOCATION_LAST) usam os familiars da vocacao base.
+// Sem isso, uma vocacao com id maior que 10 le fora da lista e derruba o servidor no login.
+static uint16_t familiarVocation(uint16_t vocation) {
+	if (vocation <= VOCATION_LAST) {
+		return vocation;
+	}
+	const auto &voc = g_vocations().getVocation(vocation);
+	if (voc && voc->getBaseId() <= VOCATION_LAST) {
+		return voc->getBaseId();
+	}
+	return VOCATION_NONE;
+}
 
 Familiars &Familiars::getInstance() {
 	return inject<Familiars>();
@@ -29,7 +43,7 @@ bool Familiars::reload() {
 }
 
 std::vector<std::shared_ptr<Familiar>> &Familiars::getFamiliars(uint16_t vocation) {
-	return familiars[vocation];
+	return familiars[familiarVocation(vocation)];
 }
 
 bool Familiars::loadFromXml() {
@@ -80,6 +94,7 @@ bool Familiars::loadFromXml() {
 }
 
 std::shared_ptr<Familiar> Familiars::getFamiliarByLookType(uint16_t vocation, uint16_t lookType) const {
+	vocation = familiarVocation(vocation);
 	if (auto it = std::ranges::find_if(familiars[vocation], [lookType](const auto &familiar_it) {
 			return familiar_it->lookType == lookType;
 		});
