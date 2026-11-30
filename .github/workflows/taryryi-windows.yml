@@ -1,0 +1,16 @@
+name: Taryryi Windows
+
+# Compila so o canary.exe para Windows (sem o teste de fumaca do datapack padrao).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-windows:
+    uses: ./.github/workflows/reusable-build-windows.yml
+    secrets: inherit
+    with:
+      run_canary_smoke: false
