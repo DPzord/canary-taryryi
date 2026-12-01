@@ -8,6 +8,7 @@
  */
 
 #include "io/iomarket.hpp"
+#include "io/fileloader.hpp"
 
 #include "config/configmanager.hpp"
 #include "database/databasetasks.hpp"
@@ -32,7 +33,7 @@ MarketOfferList IOMarket::getActiveOffers(MarketAction_t action) {
 	MarketOfferList offerList;
 
 	std::string query = fmt::format(
-		"SELECT `id`, `itemtype`, `amount`, `price`, `tier`, `created`, `anonymous`, "
+		"SELECT `id`, `itemtype`, `amount`, `price`, `tier`, `created`, `anonymous`, `taryryi_desc`, "
 		"(SELECT `name` FROM `players` WHERE `id` = `player_id`) AS `player_name` "
 		"FROM `market_offers` WHERE `sale` = {}",
 		action
@@ -57,6 +58,9 @@ MarketOfferList IOMarket::getActiveOffers(MarketAction_t action) {
 		} else {
 			offer.playerName = "Anonymous";
 		}
+		if (const std::string taryryiDesc = result->getString("taryryi_desc"); !taryryiDesc.empty()) {
+			offer.playerName += " [" + taryryiDesc + "]";
+		}
 		offer.tier = getTierFromDatabaseTable(result->getString("tier"));
 		offerList.push_back(offer);
 	} while (result->next());
@@ -68,7 +72,7 @@ MarketOfferList IOMarket::getActiveOffers(MarketAction_t action, uint16_t itemId
 
 	const std::string priceOrder = (action == MARKETACTION_BUY) ? "DESC" : "ASC";
 	std::ostringstream query;
-	query << "SELECT `id`, `amount`, `price`, `tier`, `created`, `anonymous`, (SELECT `name` FROM `players` WHERE `id` = `player_id`) AS `player_name` FROM `market_offers` WHERE `sale` = " << action << " AND `itemtype` = " << itemId << " AND `tier` = " << std::to_string(tier) << " ORDER BY `price` " << priceOrder << ", `created` ASC";
+	query << "SELECT `id`, `amount`, `price`, `tier`, `created`, `anonymous`, `taryryi_desc`, (SELECT `name` FROM `players` WHERE `id` = `player_id`) AS `player_name` FROM `market_offers` WHERE `sale` = " << action << " AND `itemtype` = " << itemId << " AND `tier` = " << std::to_string(tier) << " ORDER BY `price` " << priceOrder << ", `created` ASC";
 
 	DBResult_ptr result = Database::getInstance().storeQuery(query.str());
 	if (!result) {
@@ -88,6 +92,9 @@ MarketOfferList IOMarket::getActiveOffers(MarketAction_t action, uint16_t itemId
 			offer.playerName = result->getString("player_name");
 		} else {
 			offer.playerName = "Anonymous";
+		}
+		if (const std::string taryryiDesc = result->getString("taryryi_desc"); !taryryiDesc.empty()) {
+			offer.playerName += " [" + taryryiDesc + "]";
 		}
 		offer.tier = getTierFromDatabaseTable(result->getString("tier"));
 		offerList.push_back(offer);
@@ -196,6 +203,15 @@ void IOMarket::processExpiredOffers(const DBResult_ptr &result, bool) {
 					tmpAmount -= stackCount;
 				}
 			} else {
+				// Taryryi World: item forjado volta com os atributos
+				std::string taryryiAttrs;
+				{
+					unsigned long taryryiAttrSize = 0;
+					const char* taryryiAttrData = result->getStream("taryryi_attrs", taryryiAttrSize);
+					if (taryryiAttrData && taryryiAttrSize > 0) {
+						taryryiAttrs.assign(taryryiAttrData, taryryiAttrSize);
+					}
+				}
 				int32_t subType;
 				if (itemType.charges != 0) {
 					subType = itemType.charges;
@@ -205,6 +221,11 @@ void IOMarket::processExpiredOffers(const DBResult_ptr &result, bool) {
 
 				for (uint16_t i = 0; i < amount; ++i) {
 					const auto &item = Item::CreateItem(itemType.id, subType);
+					if (item && !taryryiAttrs.empty()) {
+						PropStream taryryiStream;
+						taryryiStream.init(taryryiAttrs.data(), taryryiAttrs.size());
+						item->unserializeAttr(taryryiStream);
+					}
 					if (g_game().internalAddItem(playerInbox, item, INDEX_WHEREEVER, FLAG_NOLIMIT) != RETURNVALUE_NOERROR) {
 						break;
 					}
@@ -235,7 +256,7 @@ void IOMarket::checkExpiredOffers() {
 	const time_t lastExpireDate = getTimeNow() - g_configManager().getNumber(MARKET_OFFER_DURATION);
 
 	std::ostringstream query;
-	query << "SELECT `id`, `amount`, `price`, `itemtype`, `player_id`, `sale`, `tier` FROM `market_offers` WHERE `created` <= " << lastExpireDate;
+	query << "SELECT `id`, `amount`, `price`, `itemtype`, `player_id`, `sale`, `tier`, `taryryi_attrs` FROM `market_offers` WHERE `created` <= " << lastExpireDate;
 	g_databaseTasks().store(query.str(), IOMarket::processExpiredOffers);
 
 	int32_t checkExpiredMarketOffersEachMinutes = g_configManager().getNumber(CHECK_EXPIRED_MARKET_OFFERS_EACH_MINUTES);
@@ -292,6 +313,37 @@ void IOMarket::createOffer(uint32_t playerId, MarketAction_t action, uint32_t it
 	std::ostringstream query;
 	query << "INSERT INTO `market_offers` (`player_id`, `sale`, `itemtype`, `amount`, `created`, `anonymous`, `price`, `tier`) VALUES (" << playerId << ',' << action << ',' << itemId << ',' << amount << ',' << getTimeNow() << ',' << anonymous << ',' << price << ',' << std::to_string(tier) << ')';
 	Database::getInstance().executeQuery(query.str());
+}
+
+void IOMarket::createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc) {
+	Database &db = Database::getInstance();
+	std::ostringstream query;
+	query << "INSERT INTO `market_offers` (`player_id`, `sale`, `itemtype`, `amount`, `created`, `anonymous`, `price`, `tier`, `taryryi_attrs`, `taryryi_desc`) VALUES (" << playerId << ',' << action << ',' << itemId << ',' << amount << ',' << getTimeNow() << ',' << anonymous << ',' << price << ',' << std::to_string(tier) << ',' << (attrs.empty() ? std::string("NULL") : db.escapeBlob(attrs.data(), static_cast<uint32_t>(attrs.size()))) << ',' << db.escapeString(desc) << ')';
+	db.executeQuery(query.str());
+}
+
+std::string IOMarket::getOfferAttributes(uint32_t offerId) {
+	std::ostringstream query;
+	query << "SELECT `taryryi_attrs` FROM `market_offers` WHERE `id` = " << offerId;
+	DBResult_ptr result = Database::getInstance().storeQuery(query.str());
+	if (!result) {
+		return {};
+	}
+	unsigned long size = 0;
+	const char* data = result->getStream("taryryi_attrs", size);
+	if (!data || size == 0) {
+		return {};
+	}
+	return std::string(data, size);
+}
+
+void IOMarket::creditTreasury(uint64_t amount) {
+	if (amount == 0) {
+		return;
+	}
+	std::ostringstream query;
+	query << "UPDATE `players` SET `balance` = `balance` + " << amount << " WHERE `name` = 'Tesouro Taryryi'";
+	g_databaseTasks().execute(query.str());
 }
 
 void IOMarket::acceptOffer(uint32_t offerId, uint16_t amount) {

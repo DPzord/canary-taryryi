@@ -33,6 +33,11 @@ public:
 	static MarketOfferEx getOfferByCounter(uint32_t timestamp, uint16_t counter);
 
 	static void createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous);
+	// Taryryi World: oferta com os atributos do item (itens forjados) e uma descricao mostrada junto do nome do vendedor
+	static void createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc);
+	static std::string getOfferAttributes(uint32_t offerId);
+	// Taryryi World: custo de venda vai para o banco do personagem do jogo
+	static void creditTreasury(uint64_t amount);
 	static void acceptOffer(uint32_t offerId, uint16_t amount);
 	static void deleteOffer(uint32_t offerId);
 
