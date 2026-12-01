@@ -616,7 +616,7 @@ int NpcFunctions::luaNpcSellItem(lua_State* L) {
 	const auto &shopVector = npc->getShopItemVector(player->getGUID());
 	for (const ShopBlock &shopBlock : shopVector) {
 		if (itemId == shopBlock.itemId && shopBlock.itemBuyPrice != 0) {
-			pricePerUnit = shopBlock.itemBuyPrice;
+			pricePerUnit = taryryiNpcBuyPrice(player, shopBlock.itemBuyPrice);
 			break;
 		}
 	}
@@ -626,6 +626,7 @@ int NpcFunctions::luaNpcSellItem(lua_State* L) {
 	std::stringstream ss;
 	const uint64_t itemCost = itemsPurchased * pricePerUnit;
 	const uint64_t backpackCost = backpacksPurchased * shoppingBagPrice;
+	taryryiNpcTradeLog(player, itemCost, 3);
 	if (npc->getCurrency() == ITEM_GOLD_COIN) {
 		if (!g_game().removeMoney(player, itemCost + backpackCost, 0, true)) {
 			g_logger().error("[NpcFunctions::luaNpcSellItem (removeMoney)] - Player {} have a problem for buy item {} on shop for npc {}", player->getName(), itemId, npc->getName());
