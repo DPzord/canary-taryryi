@@ -10564,6 +10564,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 
 	std::string taryryiAttrs;
 	std::string taryryiDesc;
+	uint32_t taryryiFeeBp = 0;
 	if (type == MARKETACTION_SELL) {
 		if (fee > (player->getMoney() + player->getBankBalance())) {
 			offerStatus << "Fee is greater than player money";
@@ -10578,14 +10579,18 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 
 		if (it.id == ITEM_STORE_COIN) {
 			auto [transferableCoins, result] = player->getAccount()->getCoins(CoinType::Transferable);
+			// Taryryi World: o custo de venda de Mithril e cobrado em Mithril: separado ao anunciar, devolvido se nao vender
+			taryryiFeeBp = static_cast<uint32_t>(taryryiSaleRate(player));
+			const uint32_t taryryiFeeCoins = IOMarket::taryryiFeeCoins(amount, taryryiFeeBp);
 
-			if (amount > transferableCoins) {
+			if (static_cast<uint64_t>(amount) + taryryiFeeCoins > transferableCoins) {
+				player->sendTextMessage(MESSAGE_MARKET, fmt::format("Para anunciar {} Mithril voce precisa de mais {} Mithril de custo de venda (devolvido se nao vender).", amount, taryryiFeeCoins));
 				offerStatus << "Amount is greater than coins for player " << player->getName();
 				return;
 			}
 
 			// Do not register a transaction for coins creating an offer
-			player->getAccount()->removeCoins(CoinType::Transferable, static_cast<uint32_t>(amount), "");
+			player->getAccount()->removeCoins(CoinType::Transferable, static_cast<uint32_t>(amount) + taryryiFeeCoins, "");
 		} else {
 			if (!removeOfferItems(player, depotLocker, it, amount, tier, offerStatus, &taryryiAttrs, &taryryiDesc)) {
 				g_logger().error("[{}] failed to remove item with id {}, from player {}, errorcode: {}", __FUNCTION__, it.id, player->getName(), offerStatus.str());
@@ -10622,7 +10627,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 		return;
 	}
 
-	IOMarket::createOffer(player->getGUID(), static_cast<MarketAction_t>(type), it.id, amount, price, tier, anonymous, taryryiAttrs, taryryiDesc);
+	IOMarket::createOffer(player->getGUID(), static_cast<MarketAction_t>(type), it.id, amount, price, tier, anonymous, taryryiAttrs, taryryiDesc, taryryiFeeBp);
 	if (type == MARKETACTION_SELL) {
 		player->sendTextMessage(MESSAGE_STATUS, fmt::format("Oferta criada. Custo de venda: {} do valor, descontado somente quando vender.", taryryiSaleRateText(player)));
 	}
@@ -10673,7 +10678,7 @@ void Game::playerCancelMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 
 		if (it.id == ITEM_STORE_COIN) {
 			// Do not register a transaction for coins upon cancellation
-			player->getAccount()->addCoins(CoinType::Transferable, offer.amount, "");
+			player->getAccount()->addCoins(CoinType::Transferable, offer.amount + IOMarket::taryryiFeeCoins(offer.amount, IOMarket::getOfferFeeBp(offer.id)), "");
 		} else {
 			ReturnValue inboxCheckResult = queryItemInsertion(player, it.id, offer.amount, offerTier);
 			if (handleInboxPrecheckFailure(player, inboxCheckResult, __FUNCTION__)) {
@@ -10803,16 +10808,19 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 				return;
 			}
 
-			if (amount > transferableCoins) {
+			const uint32_t taryryiFeeCoins = IOMarket::taryryiFeeCoins(amount, static_cast<uint32_t>(taryryiSaleRate(player)));
+			if (static_cast<uint64_t>(amount) + taryryiFeeCoins > transferableCoins) {
+				player->sendTextMessage(MESSAGE_MARKET, fmt::format("Para vender {} Mithril voce precisa de mais {} Mithril de custo de venda.", amount, taryryiFeeCoins));
 				offerStatus << "Amount is greater than coins";
 				return;
 			}
 
 			playerAccount->removeCoins(
 				CoinType::Transferable,
-				amount,
+				amount + taryryiFeeCoins,
 				"Sold on Market"
 			);
+			IOMarket::creditTreasuryCoins(taryryiFeeCoins);
 		} else {
 			if (!removeOfferItems(player, depotLocker, it, amount, offerTier, offerStatus)) {
 				ReturnValue rollbackResult = rollbackInboxInsertion(buyerPlayer, it.id, amount, offerTier) ? RETURNVALUE_NOERROR : RETURNVALUE_NOTPOSSIBLE;
@@ -10843,9 +10851,10 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		}
 
 		if (offerStatus.str().empty()) {
-			const uint64_t taryryiCost = taryryiSaleCost(player, totalPrice);
+			const uint64_t taryryiCost = it.id == ITEM_STORE_COIN ? 0 : taryryiSaleCost(player, totalPrice);
 			player->setBankBalance(player->getBankBalance() + totalPrice - taryryiCost);
 			IOMarket::creditTreasury(taryryiCost);
+			IOMarket::logTaryryiTrade(player->getGUID(), buyerPlayer->getGUID(), totalPrice, 1);
 			player->sendTextMessage(MESSAGE_STATUS, fmt::format("Venda no Market: {} (custo de venda {}: {}).", totalPrice - taryryiCost, taryryiSaleRateText(player), taryryiCost));
 			g_metrics().addCounter("balance_increase", totalPrice, { { "player", player->getName() }, { "context", "market_sale" } });
 
@@ -10902,9 +10911,14 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 
 		if (offerStatus.str().empty()) {
 			g_metrics().addCounter("balance_decrease", totalPrice, { { "player", player->getName() }, { "context", "market_purchase" } });
-			const uint64_t taryryiCost = taryryiSaleCost(sellerPlayer, totalPrice);
+			const uint64_t taryryiCost = it.id == ITEM_STORE_COIN ? 0 : taryryiSaleCost(sellerPlayer, totalPrice);
 			sellerPlayer->setBankBalance(sellerPlayer->getBankBalance() + totalPrice - taryryiCost);
 			IOMarket::creditTreasury(taryryiCost);
+			IOMarket::logTaryryiTrade(sellerPlayer->getGUID(), player->getGUID(), totalPrice, 1);
+			if (it.id == ITEM_STORE_COIN) {
+				const uint32_t taryryiBp = IOMarket::getOfferFeeBp(offer.id);
+				IOMarket::creditTreasuryCoins(IOMarket::taryryiFeeCoins(offer.amount, taryryiBp) - IOMarket::taryryiFeeCoins(offer.amount - amount, taryryiBp));
+			}
 			if (!sellerPlayer->isOffline()) {
 				sellerPlayer->sendTextMessage(MESSAGE_STATUS, fmt::format("Sua oferta no Market vendeu: {} (custo de venda {}: {}).", totalPrice - taryryiCost, taryryiSaleRateText(sellerPlayer), taryryiCost));
 			}
