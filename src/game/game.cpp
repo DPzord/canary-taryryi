@@ -35,6 +35,7 @@
 #include "io/ioguild.hpp"
 #include "io/iologindata.hpp"
 #include "io/iomarket.hpp"
+#include "io/fileloader.hpp"
 #include "io/ioprey.hpp"
 #include "items/bed.hpp"
 #include "items/containers/inbox/inbox.hpp"
@@ -10019,7 +10020,67 @@ void Game::playerBrowseMarketOwnHistory(uint32_t playerId) {
 }
 
 namespace {
-	bool removeOfferItems(const std::shared_ptr<Player> &player, const std::shared_ptr<DepotLocker> &depotLocker, const ItemType &itemType, uint16_t amount, uint8_t tier, std::ostringstream &offerStatus) {
+	// Taryryi World: itens forjados (atributo "raridade") vao ao Market levando os atributos junto
+	std::string taryryiAttrText(const CustomAttribute* attr) {
+		if (!attr) {
+			return {};
+		}
+		if (attr->hasValue<std::string>()) {
+			return attr->getString();
+		}
+		if (attr->hasValue<int64_t>()) {
+			return std::to_string(attr->getInteger());
+		}
+		if (attr->hasValue<double>()) {
+			return std::to_string(static_cast<int64_t>(attr->getDouble()));
+		}
+		return {};
+	}
+
+	bool taryryiIsForged(const std::shared_ptr<Item> &item) {
+		return item && item->getCustomAttribute("raridade") != nullptr;
+	}
+
+	std::string taryryiForgedDesc(const std::shared_ptr<Item> &item) {
+		std::string desc = taryryiAttrText(item->getCustomAttribute("nome_proprio"));
+		const std::string rarity = taryryiAttrText(item->getCustomAttribute("raridade"));
+		if (!rarity.empty()) {
+			desc += (desc.empty() ? std::string() : std::string(", ")) + rarity;
+		}
+		const std::string refine = taryryiAttrText(item->getCustomAttribute("refino"));
+		if (!refine.empty() && refine != "0") {
+			desc += " +" + refine;
+		}
+		if (desc.size() > 80) {
+			desc.resize(80);
+		}
+		return desc;
+	}
+
+	std::string taryryiSerializeAttrs(const std::shared_ptr<Item> &item) {
+		PropWriteStream stream;
+		item->serializeAttr(stream);
+		size_t size = 0;
+		const char* data = stream.getStream(size);
+		return size > 0 ? std::string(data, size) : std::string();
+	}
+
+	std::shared_ptr<Item> taryryiCreateWithAttrs(uint16_t itemId, const std::string &attrs) {
+		const auto &item = Item::CreateItem(itemId, 1);
+		if (item && !attrs.empty()) {
+			PropStream propStream;
+			propStream.init(attrs.data(), attrs.size());
+			item->unserializeAttr(propStream);
+		}
+		return item;
+	}
+
+	// Taryryi World: custo de venda de 8%, cobrado so quando a oferta vende
+	uint64_t taryryiSaleCost(uint64_t totalPrice) {
+		return totalPrice * 8 / 100;
+	}
+
+	bool removeOfferItems(const std::shared_ptr<Player> &player, const std::shared_ptr<DepotLocker> &depotLocker, const ItemType &itemType, uint16_t amount, uint8_t tier, std::ostringstream &offerStatus, std::string* forgedAttrs = nullptr, std::string* forgedDesc = nullptr) {
 		uint16_t removeAmount = amount;
 		if (tier == 0) {
 			if (
@@ -10040,6 +10101,44 @@ namespace {
 		}
 
 		auto [itemVector, totalCount] = player->getLockerItemsAndCountById(depotLocker, tier, itemType.id);
+		// Taryryi World: usa primeiro os itens comuns; um item forjado so vai sozinho (quantidade 1)
+		// e so quando nao ha um igual comum no depot. Em oferta de compra (forgedAttrs nulo) o forjado nunca e usado.
+		std::vector<std::shared_ptr<Item>> normalItems;
+		std::shared_ptr<Item> forgedItem;
+		uint32_t normalCount = 0;
+		for (const auto &lockerItem : itemVector) {
+			if (!lockerItem) {
+				continue;
+			}
+			if (taryryiIsForged(lockerItem)) {
+				if (!forgedItem) {
+					forgedItem = lockerItem;
+				}
+			} else {
+				normalItems.push_back(lockerItem);
+				normalCount += lockerItem->getItemCount();
+			}
+		}
+		if (removeAmount > 0 && normalCount < removeAmount) {
+			if (forgedAttrs && forgedItem && amount == 1 && removeAmount == 1) {
+				*forgedAttrs = taryryiSerializeAttrs(forgedItem);
+				if (forgedDesc) {
+					*forgedDesc = taryryiForgedDesc(forgedItem);
+				}
+				ReturnValue forgedRet = player->removeItem(forgedItem, 1);
+				if (forgedRet != RETURNVALUE_NOERROR) {
+					offerStatus << "Failed to remove forged item " << itemType.id << " from player " << player->getName() << " error: " << getReturnMessage(forgedRet);
+					return false;
+				}
+				player->updateState();
+				return true;
+			}
+			if (forgedItem) {
+				player->sendTextMessage(MESSAGE_MARKET, "Itens forjados vao ao Market um de cada vez, e so quando nao houver um igual comum no depot.");
+			}
+			offerStatus << "Player " << player->getName() << " not have item for create offer";
+			return false;
+		}
 		if (removeAmount > 0) {
 			if (totalCount == 0 || itemVector.empty()) {
 				offerStatus << "Player " << player->getName() << " not have item for create offer";
@@ -10047,7 +10146,7 @@ namespace {
 			}
 
 			uint32_t removedCount = 0;
-			for (const auto &item : itemVector) {
+			for (const auto &item : normalItems) {
 				if (!item) {
 					continue;
 				}
@@ -10437,8 +10536,13 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 		maxFee = minFee;
 	}
 
-	uint64_t fee = std::clamp(totalFee, uint64_t(20), maxFee); // Limit between 20 and maxFee
+	// Taryryi World: nada e cobrado ao anunciar; o custo de venda (8%) sai so quando a oferta vende
+	uint64_t fee = 0;
+	(void)totalFee;
+	(void)maxFee;
 
+	std::string taryryiAttrs;
+	std::string taryryiDesc;
 	if (type == MARKETACTION_SELL) {
 		if (fee > (player->getMoney() + player->getBankBalance())) {
 			offerStatus << "Fee is greater than player money";
@@ -10462,7 +10566,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 			// Do not register a transaction for coins creating an offer
 			player->getAccount()->removeCoins(CoinType::Transferable, static_cast<uint32_t>(amount), "");
 		} else {
-			if (!removeOfferItems(player, depotLocker, it, amount, tier, offerStatus)) {
+			if (!removeOfferItems(player, depotLocker, it, amount, tier, offerStatus, &taryryiAttrs, &taryryiDesc)) {
 				g_logger().error("[{}] failed to remove item with id {}, from player {}, errorcode: {}", __FUNCTION__, it.id, player->getName(), offerStatus.str());
 				return;
 			}
@@ -10497,7 +10601,10 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 		return;
 	}
 
-	IOMarket::createOffer(player->getGUID(), static_cast<MarketAction_t>(type), it.id, amount, price, tier, anonymous);
+	IOMarket::createOffer(player->getGUID(), static_cast<MarketAction_t>(type), it.id, amount, price, tier, anonymous, taryryiAttrs, taryryiDesc);
+	if (type == MARKETACTION_SELL) {
+		player->sendTextMessage(MESSAGE_STATUS, "Oferta criada. Custo de venda: 8% do valor, descontado somente quando vender.");
+	}
 
 	const MarketOfferList &buyOffers = IOMarket::getActiveOffers(MARKETACTION_BUY, it.id, tier);
 	const MarketOfferList &sellOffers = IOMarket::getActiveOffers(MARKETACTION_SELL, it.id, tier);
@@ -10552,7 +10659,14 @@ void Game::playerCancelMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 				return;
 			}
 
-			ReturnValue inboxInsertResult = processItemInsertion(player, it.id, offer.amount, offerTier);
+			const std::string taryryiOfferAttrs = IOMarket::getOfferAttributes(offer.id);
+			ReturnValue inboxInsertResult = RETURNVALUE_NOERROR;
+			if (!taryryiOfferAttrs.empty()) {
+				const auto &forged = taryryiCreateWithAttrs(it.id, taryryiOfferAttrs);
+				inboxInsertResult = forged ? internalAddItem(player->getInbox(), forged, INDEX_WHEREEVER, FLAG_NOLIMIT) : RETURNVALUE_NOTPOSSIBLE;
+			} else {
+				inboxInsertResult = processItemInsertion(player, it.id, offer.amount, offerTier);
+			}
 			if (inboxInsertResult != RETURNVALUE_NOERROR) {
 				player->sendTextMessage(MESSAGE_MARKET, "There was an error returning your items, please contact the administrator.");
 				g_logger().error("{} - Failed to return cancelled offer item {} total amount {} to inbox for player {}, error code: {}", __FUNCTION__, it.id, offer.amount, player->getName(), getReturnMessage(inboxInsertResult));
@@ -10708,7 +10822,10 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		}
 
 		if (offerStatus.str().empty()) {
-			player->setBankBalance(player->getBankBalance() + totalPrice);
+			const uint64_t taryryiCost = taryryiSaleCost(totalPrice);
+			player->setBankBalance(player->getBankBalance() + totalPrice - taryryiCost);
+			IOMarket::creditTreasury(taryryiCost);
+			player->sendTextMessage(MESSAGE_STATUS, fmt::format("Venda no Market: {} (custo de venda 8%: {}).", totalPrice - taryryiCost, taryryiCost));
 			g_metrics().addCounter("balance_increase", totalPrice, { { "player", player->getName() }, { "context", "market_sale" } });
 
 			if (buyerPlayer->isOffline()) {
@@ -10748,7 +10865,14 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		if (it.id == ITEM_STORE_COIN) {
 			player->getAccount()->addCoins(CoinType::Transferable, amount, "Purchased on Market");
 		} else {
-			ReturnValue inboxInsertResult = processItemInsertion(player, it.id, amount, offer.tier);
+			const std::string taryryiOfferAttrs = IOMarket::getOfferAttributes(offer.id);
+			ReturnValue inboxInsertResult = RETURNVALUE_NOERROR;
+			if (!taryryiOfferAttrs.empty()) {
+				const auto &forged = taryryiCreateWithAttrs(it.id, taryryiOfferAttrs);
+				inboxInsertResult = forged ? internalAddItem(player->getInbox(), forged, INDEX_WHEREEVER, FLAG_NOLIMIT) : RETURNVALUE_NOTPOSSIBLE;
+			} else {
+				inboxInsertResult = processItemInsertion(player, it.id, amount, offer.tier);
+			}
 			if (inboxInsertResult != RETURNVALUE_NOERROR) {
 				refundMarketFunds(player, buyerWithdrawnFunds);
 				offerStatus << "Failed to add item " << it.id << " total amount " << amount << " to inbox for player " << player->getName() << " error: " << getReturnMessage(inboxInsertResult);
@@ -10757,7 +10881,12 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 
 		if (offerStatus.str().empty()) {
 			g_metrics().addCounter("balance_decrease", totalPrice, { { "player", player->getName() }, { "context", "market_purchase" } });
-			sellerPlayer->setBankBalance(sellerPlayer->getBankBalance() + totalPrice);
+			const uint64_t taryryiCost = taryryiSaleCost(totalPrice);
+			sellerPlayer->setBankBalance(sellerPlayer->getBankBalance() + totalPrice - taryryiCost);
+			IOMarket::creditTreasury(taryryiCost);
+			if (!sellerPlayer->isOffline()) {
+				sellerPlayer->sendTextMessage(MESSAGE_STATUS, fmt::format("Sua oferta no Market vendeu: {} (custo de venda 8%: {}).", totalPrice - taryryiCost, taryryiCost));
+			}
 			g_metrics().addCounter("balance_increase", totalPrice, { { "player", sellerPlayer->getName() }, { "context", "market_sale" } });
 			if (it.id == ITEM_STORE_COIN) {
 				sellerPlayer->getAccount()->registerCoinTransaction(CoinTransactionType::Remove, CoinType::Transferable, amount, "Sold on Market");
