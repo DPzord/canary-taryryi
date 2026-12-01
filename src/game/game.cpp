@@ -10075,9 +10075,30 @@ namespace {
 		return item;
 	}
 
-	// Taryryi World: custo de venda de 8%, cobrado so quando a oferta vende
-	uint64_t taryryiSaleCost(uint64_t totalPrice) {
-		return totalPrice * 8 / 100;
+	// Taryryi World: custo de venda, cobrado so quando a oferta vende. Em centesimos de % (1000 = 10%).
+	// O Lua grava no storage 89470 do vendedor a taxa dele (CARISMA e talentos); sem valor vale 10%.
+	constexpr uint32_t TARYRYI_STORAGE_TAXA_MARKET = 89470;
+	int32_t taryryiSaleRate(const std::shared_ptr<Player> &seller) {
+		int32_t basis = 1000;
+		if (seller) {
+			const int32_t stored = seller->getStorageValue(TARYRYI_STORAGE_TAXA_MARKET);
+			if (stored > 0 && stored <= 1000) {
+				basis = stored;
+			}
+		}
+		return basis;
+	}
+
+	std::string taryryiSaleRateText(const std::shared_ptr<Player> &seller) {
+		const int32_t basis = taryryiSaleRate(seller);
+		if (basis % 100 == 0) {
+			return std::to_string(basis / 100) + "%";
+		}
+		return fmt::format("{}.{}%", basis / 100, (basis % 100) / 10);
+	}
+
+	uint64_t taryryiSaleCost(const std::shared_ptr<Player> &seller, uint64_t totalPrice) {
+		return totalPrice * static_cast<uint64_t>(taryryiSaleRate(seller)) / 10000;
 	}
 
 	bool removeOfferItems(const std::shared_ptr<Player> &player, const std::shared_ptr<DepotLocker> &depotLocker, const ItemType &itemType, uint16_t amount, uint8_t tier, std::ostringstream &offerStatus, std::string* forgedAttrs = nullptr, std::string* forgedDesc = nullptr) {
@@ -10603,7 +10624,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 
 	IOMarket::createOffer(player->getGUID(), static_cast<MarketAction_t>(type), it.id, amount, price, tier, anonymous, taryryiAttrs, taryryiDesc);
 	if (type == MARKETACTION_SELL) {
-		player->sendTextMessage(MESSAGE_STATUS, "Oferta criada. Custo de venda: 8% do valor, descontado somente quando vender.");
+		player->sendTextMessage(MESSAGE_STATUS, fmt::format("Oferta criada. Custo de venda: {} do valor, descontado somente quando vender.", taryryiSaleRateText(player)));
 	}
 
 	const MarketOfferList &buyOffers = IOMarket::getActiveOffers(MARKETACTION_BUY, it.id, tier);
@@ -10822,10 +10843,10 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		}
 
 		if (offerStatus.str().empty()) {
-			const uint64_t taryryiCost = taryryiSaleCost(totalPrice);
+			const uint64_t taryryiCost = taryryiSaleCost(player, totalPrice);
 			player->setBankBalance(player->getBankBalance() + totalPrice - taryryiCost);
 			IOMarket::creditTreasury(taryryiCost);
-			player->sendTextMessage(MESSAGE_STATUS, fmt::format("Venda no Market: {} (custo de venda 8%: {}).", totalPrice - taryryiCost, taryryiCost));
+			player->sendTextMessage(MESSAGE_STATUS, fmt::format("Venda no Market: {} (custo de venda {}: {}).", totalPrice - taryryiCost, taryryiSaleRateText(player), taryryiCost));
 			g_metrics().addCounter("balance_increase", totalPrice, { { "player", player->getName() }, { "context", "market_sale" } });
 
 			if (buyerPlayer->isOffline()) {
@@ -10881,11 +10902,11 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 
 		if (offerStatus.str().empty()) {
 			g_metrics().addCounter("balance_decrease", totalPrice, { { "player", player->getName() }, { "context", "market_purchase" } });
-			const uint64_t taryryiCost = taryryiSaleCost(totalPrice);
+			const uint64_t taryryiCost = taryryiSaleCost(sellerPlayer, totalPrice);
 			sellerPlayer->setBankBalance(sellerPlayer->getBankBalance() + totalPrice - taryryiCost);
 			IOMarket::creditTreasury(taryryiCost);
 			if (!sellerPlayer->isOffline()) {
-				sellerPlayer->sendTextMessage(MESSAGE_STATUS, fmt::format("Sua oferta no Market vendeu: {} (custo de venda 8%: {}).", totalPrice - taryryiCost, taryryiCost));
+				sellerPlayer->sendTextMessage(MESSAGE_STATUS, fmt::format("Sua oferta no Market vendeu: {} (custo de venda {}: {}).", totalPrice - taryryiCost, taryryiSaleRateText(sellerPlayer), taryryiCost));
 			}
 			g_metrics().addCounter("balance_increase", totalPrice, { { "player", sellerPlayer->getName() }, { "context", "market_sale" } });
 			if (it.id == ITEM_STORE_COIN) {
