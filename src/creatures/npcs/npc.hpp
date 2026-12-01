@@ -166,3 +166,9 @@ private:
 	void handlePlayerMove(const std::shared_ptr<Player> &player, const Position &newPos);
 	void loadPlayerSpectators();
 };
+
+// Taryryi World: precos de NPC ajustados pelo CARISMA do jogador
+// (storage 89472 = desconto na compra, 89473 = bonus na venda, em centesimos de %; 89474 = 1 registra as trocas para o CARISMA)
+uint32_t taryryiNpcBuyPrice(const std::shared_ptr<Player> &player, uint32_t price);
+uint32_t taryryiNpcSellPrice(const std::shared_ptr<Player> &player, uint32_t price);
+void taryryiNpcTradeLog(const std::shared_ptr<Player> &player, uint64_t value, uint8_t origin);

@@ -19,6 +19,38 @@
 #include "lua/callbacks/creaturecallback.hpp"
 #include "map/spectators.hpp"
 #include "utils/batch_update.hpp"
+#include "io/iomarket.hpp"
+
+uint32_t taryryiNpcBuyPrice(const std::shared_ptr<Player> &player, uint32_t price) {
+	if (!player || price == 0 || price == std::numeric_limits<uint32_t>::max()) {
+		return price;
+	}
+	const int32_t bp = player->getStorageValue(89472);
+	if (bp <= 0 || bp > 5000) {
+		return price;
+	}
+	const uint64_t adjusted = static_cast<uint64_t>(price) * static_cast<uint64_t>(10000 - bp) / 10000;
+	return std::max<uint32_t>(1, static_cast<uint32_t>(adjusted));
+}
+
+uint32_t taryryiNpcSellPrice(const std::shared_ptr<Player> &player, uint32_t price) {
+	if (!player || price == 0 || price == std::numeric_limits<uint32_t>::max()) {
+		return price;
+	}
+	const int32_t bp = player->getStorageValue(89473);
+	if (bp <= 0 || bp > 5000) {
+		return price;
+	}
+	const uint64_t adjusted = static_cast<uint64_t>(price) * static_cast<uint64_t>(10000 + bp) / 10000;
+	return static_cast<uint32_t>(std::min<uint64_t>(adjusted, std::numeric_limits<uint32_t>::max() - 1));
+}
+
+void taryryiNpcTradeLog(const std::shared_ptr<Player> &player, uint64_t value, uint8_t origin) {
+	if (!player || value == 0 || player->getStorageValue(89474) != 1) {
+		return;
+	}
+	IOMarket::logTaryryiTrade(player->getGUID(), 0, value, origin);
+}
 
 int32_t Npc::despawnRange;
 int32_t Npc::despawnRadius;
@@ -757,7 +789,7 @@ void Npc::onPlayerBuyItem(const std::shared_ptr<Player> &player, uint16_t itemId
 	const auto &shopVector = getShopItemVector(player->getGUID());
 	for (const ShopBlock &shopBlock : shopVector) {
 		if (itemType.id == shopBlock.itemId && shopBlock.itemBuyPrice != 0) {
-			buyPrice = shopBlock.itemBuyPrice;
+			buyPrice = taryryiNpcBuyPrice(player, shopBlock.itemBuyPrice);
 		}
 	}
 
@@ -819,7 +851,7 @@ void Npc::onPlayerSellAllLoot(const std::shared_ptr<Player> &player, bool ignore
 		}
 
 		auto &data = saleData[shopBlock.itemId];
-		data.price = shopBlock.itemSellPrice;
+		data.price = taryryiNpcSellPrice(player, shopBlock.itemSellPrice);
 	}
 
 	BatchUpdate batching(player);
@@ -931,7 +963,7 @@ void Npc::onPlayerSellItem(const std::shared_ptr<Player> &player, uint16_t itemI
 
 	const auto &itemType = Item::items[itemId];
 	const auto &shopVector = getShopItemVector(player->getGUID());
-	const auto sellPrice = getSellPriceForItem(shopVector, itemType.id);
+	const auto sellPrice = taryryiNpcSellPrice(player, getSellPriceForItem(shopVector, itemType.id));
 	if (sellPrice == 0) {
 		return;
 	}
@@ -979,6 +1011,8 @@ void Npc::onPlayerSellItem(const std::shared_ptr<Player> &player, uint16_t itemI
 			g_logger().error("[Npc::onPlayerSellItem] - Player {} custom currency sale removed {} of {} item {} after proceeds were applied for npc {}", player->getName(), removed, soldAmount, itemId, getName());
 		}
 	}
+
+	taryryiNpcTradeLog(player, totalCost, 4);
 
 	if (context.lootPouch) {
 		return;
