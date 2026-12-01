@@ -9271,8 +9271,9 @@ void ProtocolGame::AddShopItem(NetworkMessage &msg, const ShopBlock &shopBlock) 
 		msg.addString(shopBlock.itemName);
 	}
 	msg.add<uint32_t>(it.weight);
-	msg.add<uint32_t>(shopBlock.itemBuyPrice == 4294967295 ? 0 : shopBlock.itemBuyPrice);
-	msg.add<uint32_t>(shopBlock.itemSellPrice == 4294967295 ? 0 : shopBlock.itemSellPrice);
+	// Taryryi World: preco ajustado pelo CARISMA do jogador
+	msg.add<uint32_t>(shopBlock.itemBuyPrice == 4294967295 ? 0 : taryryiNpcBuyPrice(player, shopBlock.itemBuyPrice));
+	msg.add<uint32_t>(shopBlock.itemSellPrice == 4294967295 ? 0 : taryryiNpcSellPrice(player, shopBlock.itemSellPrice));
 }
 
 void ProtocolGame::parseExtendedOpcode(NetworkMessage &msg) {
