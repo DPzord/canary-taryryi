@@ -34,7 +34,15 @@ public:
 
 	static void createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous);
 	// Taryryi World: oferta com os atributos do item (itens forjados) e uma descricao mostrada junto do nome do vendedor
-	static void createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc);
+	static void createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc, uint32_t feeBp = 0);
+	static uint32_t getOfferFeeBp(uint32_t offerId);
+	// Taryryi World: custo de venda em Mithril (centesimos de %, arredondado para cima)
+	static uint32_t taryryiFeeCoins(uint32_t amount, uint32_t feeBp) {
+		return static_cast<uint32_t>((static_cast<uint64_t>(amount) * feeBp + 9999) / 10000);
+	}
+	static void creditTreasuryCoins(uint32_t coins);
+	// Taryryi World: registro de vendas para o CARISMA (origem 1 = Market, 3 = compra de NPC, 4 = venda para NPC)
+	static void logTaryryiTrade(uint32_t playerId, uint32_t otherId, uint64_t value, uint8_t origin);
 	static std::string getOfferAttributes(uint32_t offerId);
 	// Taryryi World: custo de venda vai para o banco do personagem do jogo
 	static void creditTreasury(uint64_t amount);

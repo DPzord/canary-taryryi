@@ -170,8 +170,12 @@ void IOMarket::processExpiredOffers(const DBResult_ptr &result, bool) {
 		}
 
 		const auto playerId = result->getNumber<uint32_t>("player_id");
-		const auto amount = result->getNumber<uint16_t>("amount");
+		auto amount = result->getNumber<uint16_t>("amount");
 		auto tier = getTierFromDatabaseTable(result->getString("tier"));
+		// Taryryi World: oferta de Mithril expirada devolve tambem o custo de venda separado
+		if (result->getNumber<uint16_t>("itemtype") == ITEM_STORE_COIN) {
+			amount = static_cast<uint16_t>(amount + taryryiFeeCoins(amount, result->getNumber<uint32_t>("taryryi_fee_bp")));
+		}
 		if (result->getNumber<uint16_t>("sale") == 1) {
 			const ItemType &itemType = Item::items[result->getNumber<uint16_t>("itemtype")];
 			if (itemType.id == 0) {
@@ -256,7 +260,7 @@ void IOMarket::checkExpiredOffers() {
 	const time_t lastExpireDate = getTimeNow() - g_configManager().getNumber(MARKET_OFFER_DURATION);
 
 	std::ostringstream query;
-	query << "SELECT `id`, `amount`, `price`, `itemtype`, `player_id`, `sale`, `tier`, `taryryi_attrs` FROM `market_offers` WHERE `created` <= " << lastExpireDate;
+	query << "SELECT `id`, `amount`, `price`, `itemtype`, `player_id`, `sale`, `tier`, `taryryi_attrs`, `taryryi_fee_bp` FROM `market_offers` WHERE `created` <= " << lastExpireDate;
 	g_databaseTasks().store(query.str(), IOMarket::processExpiredOffers);
 
 	int32_t checkExpiredMarketOffersEachMinutes = g_configManager().getNumber(CHECK_EXPIRED_MARKET_OFFERS_EACH_MINUTES);
@@ -315,10 +319,10 @@ void IOMarket::createOffer(uint32_t playerId, MarketAction_t action, uint32_t it
 	Database::getInstance().executeQuery(query.str());
 }
 
-void IOMarket::createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc) {
+void IOMarket::createOffer(uint32_t playerId, MarketAction_t action, uint32_t itemId, uint16_t amount, uint64_t price, uint8_t tier, bool anonymous, const std::string &attrs, const std::string &desc, uint32_t feeBp) {
 	Database &db = Database::getInstance();
 	std::ostringstream query;
-	query << "INSERT INTO `market_offers` (`player_id`, `sale`, `itemtype`, `amount`, `created`, `anonymous`, `price`, `tier`, `taryryi_attrs`, `taryryi_desc`) VALUES (" << playerId << ',' << action << ',' << itemId << ',' << amount << ',' << getTimeNow() << ',' << anonymous << ',' << price << ',' << std::to_string(tier) << ',' << (attrs.empty() ? std::string("NULL") : db.escapeBlob(attrs.data(), static_cast<uint32_t>(attrs.size()))) << ',' << db.escapeString(desc) << ')';
+	query << "INSERT INTO `market_offers` (`player_id`, `sale`, `itemtype`, `amount`, `created`, `anonymous`, `price`, `tier`, `taryryi_attrs`, `taryryi_desc`, `taryryi_fee_bp`) VALUES (" << playerId << ',' << action << ',' << itemId << ',' << amount << ',' << getTimeNow() << ',' << anonymous << ',' << price << ',' << std::to_string(tier) << ',' << (attrs.empty() ? std::string("NULL") : db.escapeBlob(attrs.data(), static_cast<uint32_t>(attrs.size()))) << ',' << db.escapeString(desc) << ',' << feeBp << ')';
 	db.executeQuery(query.str());
 }
 
@@ -335,6 +339,31 @@ std::string IOMarket::getOfferAttributes(uint32_t offerId) {
 		return {};
 	}
 	return std::string(data, size);
+}
+
+uint32_t IOMarket::getOfferFeeBp(uint32_t offerId) {
+	std::ostringstream query;
+	query << "SELECT `taryryi_fee_bp` FROM `market_offers` WHERE `id` = " << offerId;
+	DBResult_ptr result = Database::getInstance().storeQuery(query.str());
+	return result ? result->getNumber<uint32_t>("taryryi_fee_bp") : 0;
+}
+
+void IOMarket::creditTreasuryCoins(uint32_t coins) {
+	if (coins == 0) {
+		return;
+	}
+	std::ostringstream query;
+	query << "UPDATE `accounts` SET `coins_transferable` = `coins_transferable` + " << coins << " WHERE `id` = (SELECT `account_id` FROM `players` WHERE `name` = 'Tesouro Taryryi')";
+	g_databaseTasks().execute(query.str());
+}
+
+void IOMarket::logTaryryiTrade(uint32_t playerId, uint32_t otherId, uint64_t value, uint8_t origin) {
+	if (playerId == 0 || value == 0) {
+		return;
+	}
+	std::ostringstream query;
+	query << "INSERT INTO `taryryi_vendas` (`player_id`, `outro_id`, `valor`, `origem`, `criado`) VALUES (" << playerId << ',' << otherId << ',' << value << ',' << static_cast<int>(origin) << ',' << getTimeNow() << ')';
+	g_databaseTasks().execute(query.str());
 }
 
 void IOMarket::creditTreasury(uint64_t amount) {
