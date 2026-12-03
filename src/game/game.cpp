@@ -10078,6 +10078,10 @@ namespace {
 	// Taryryi World: custo de venda, cobrado so quando a oferta vende. Em centesimos de % (1000 = 10%).
 	// O Lua grava no storage 89470 do vendedor a taxa dele (CARISMA e talentos); sem valor vale 10%.
 	constexpr uint32_t TARYRYI_STORAGE_TAXA_MARKET = 89470;
+	// Taryryi World: limite de ofertas no Market por jogador. O Lua (talentos) grava no storage 89480
+	// o limite ja calculado (base 10 + "Mais Lotes"). Sem valor (ou <= 0), vale a base. O config continua sendo o teto absoluto.
+	constexpr uint32_t TARYRYI_STORAGE_LIMITE_OFERTAS = 89480;
+	constexpr int32_t TARYRYI_LIMITE_OFERTAS_BASE = 10;
 	int32_t taryryiSaleRate(const std::shared_ptr<Player> &seller) {
 		int32_t basis = 1000;
 		if (seller) {
@@ -10129,6 +10133,11 @@ namespace {
 		uint32_t normalCount = 0;
 		for (const auto &lockerItem : itemVector) {
 			if (!lockerItem) {
+				continue;
+			}
+			// Taryryi World: item gasto (durabilidade abaixo de 100) nunca vai ao Market;
+			// com um 100% e um gasto iguais no depot, so o 100% e usado
+			if (lockerItem->taryryiDurabilidadeGasta()) {
 				continue;
 			}
 			if (taryryiIsForged(lockerItem)) {
@@ -10517,9 +10526,19 @@ bool checkCanInitCreateMarketOffer(const std::shared_ptr<Player> &player, uint8_
 		return false;
 	}
 
-	const uint32_t maxOfferCount = g_configManager().getNumber(MAX_MARKET_OFFERS_AT_A_TIME_PER_PLAYER);
-	if (maxOfferCount != 0 && IOMarket::getPlayerOfferCount(player->getGUID()) >= maxOfferCount) {
-		offerStatus << "Player " << player->getName() << "excedeed max offer count " << maxOfferCount;
+	const uint32_t maxOfferConfig = g_configManager().getNumber(MAX_MARKET_OFFERS_AT_A_TIME_PER_PLAYER);
+	int32_t taryryiLimite = player->getStorageValue(TARYRYI_STORAGE_LIMITE_OFERTAS);
+	if (taryryiLimite <= 0) {
+		taryryiLimite = TARYRYI_LIMITE_OFERTAS_BASE;
+	}
+	uint32_t maxOfferCount = static_cast<uint32_t>(taryryiLimite);
+	if (maxOfferConfig != 0 && maxOfferCount > maxOfferConfig) {
+		maxOfferCount = maxOfferConfig;
+	}
+	const uint32_t taryryiAtuais = IOMarket::getPlayerOfferCount(player->getGUID());
+	if (taryryiAtuais >= maxOfferCount) {
+		offerStatus << "Player " << player->getName() << " excedeed max offer count " << maxOfferCount;
+		player->sendTextMessage(MESSAGE_MARKET, fmt::format("Voce ja tem {} de {} ofertas no Market. Cancele uma oferta ou aumente o limite com o talento Mais Lotes.", taryryiAtuais, maxOfferCount));
 		return false;
 	}
 
