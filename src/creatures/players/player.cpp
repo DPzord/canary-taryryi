@@ -6426,13 +6426,12 @@ void Player::onAttackedCreatureDrainHealth(const std::shared_ptr<Creature> &targ
 
 void Player::onTargetCreatureGainHealth(const std::shared_ptr<Creature> &target, int32_t points) {
 	if (target && m_party) {
-		std::shared_ptr<Player> tmpPlayer = nullptr;
-
-		if (isPartner(tmpPlayer) && (tmpPlayer != getPlayer())) {
-			tmpPlayer = target->getPlayer();
-		} else if (const auto &targetMaster = target->getMaster()) {
-			if (const auto &targetMasterPlayer = targetMaster->getPlayer()) {
-				tmpPlayer = targetMasterPlayer;
+		// Taryryi World: o original comecava com tmpPlayer = nullptr e testava isPartner(nullptr), entao curar
+		// outro jogador da party nao marcava o healer como ativo (Shared XP caia em 2 minutos). Agora o alvo conta.
+		std::shared_ptr<Player> tmpPlayer = target->getPlayer();
+		if (!tmpPlayer) {
+			if (const auto &targetMaster = target->getMaster()) {
+				tmpPlayer = targetMaster->getPlayer();
 			}
 		}
 
