@@ -164,7 +164,19 @@ namespace {
 	}
 
 	[[nodiscard]] bool isInvalidItemForNpcSell(const std::shared_ptr<Item> &item, uint16_t itemId) {
-		return !item || item->getID() != itemId || item->getTier() > 0 || item->hasImbuements();
+		// Taryryi World: o NPC nao compra item gasto (durabilidade abaixo de 100)
+		return !item || item->getID() != itemId || item->getTier() > 0 || item->hasImbuements() || item->taryryiDurabilidadeGasta();
+	}
+
+	// Taryryi World: quando nada foi vendido, avisa se o jogador so tinha o item gasto
+	void taryryiAvisoSemItens(const std::shared_ptr<Player> &player, uint16_t itemId, bool ignore) {
+		for (const auto &item : player->getInventoryItemsFromId(itemId, ignore)) {
+			if (item && item->getID() == itemId && item->taryryiDurabilidadeGasta()) {
+				player->sendTextMessage(MESSAGE_EVENT_ADVANCE, "O mercador nao compra itens danificados.");
+				return;
+			}
+		}
+		player->sendTextMessage(MESSAGE_EVENT_ADVANCE, "You have no items to sell.");
 	}
 
 	[[nodiscard]] uint32_t consumeSellableAmount(uint32_t &remaining, uint32_t itemAmount) {
@@ -978,7 +990,7 @@ void Npc::onPlayerSellItem(const std::shared_ptr<Player> &player, uint16_t itemI
 
 		if (soldAmount == 0) {
 			if (!context.lootPouch) {
-				player->sendTextMessage(MESSAGE_EVENT_ADVANCE, "You have no items to sell.");
+				taryryiAvisoSemItens(player, itemId, ignore);
 			}
 			return;
 		}
@@ -994,7 +1006,7 @@ void Npc::onPlayerSellItem(const std::shared_ptr<Player> &player, uint16_t itemI
 
 		if (soldAmount == 0) {
 			if (!context.lootPouch) {
-				player->sendTextMessage(MESSAGE_EVENT_ADVANCE, "You have no items to sell.");
+				taryryiAvisoSemItens(player, itemId, ignore);
 			}
 			return;
 		}
