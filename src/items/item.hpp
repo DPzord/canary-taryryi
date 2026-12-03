@@ -677,6 +677,9 @@ public:
 	}
 
 	bool hasMarketAttributes() const;
+	// Taryryi World: durabilidade ("durabilidade", 0 a 100) e forja ("raridade"), atributos customizados gravados pelo Lua
+	bool taryryiDurabilidadeGasta() const;
+	bool taryryiForjado() const;
 
 	std::shared_ptr<Cylinder> getParent() override {
 		return m_parent.lock();

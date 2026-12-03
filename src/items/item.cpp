@@ -906,6 +906,11 @@ bool Item::isItemStorable() {
 	if (isStoreItem() || hasOwner() || canDecay()) {
 		return false;
 	}
+	// Taryryi World: a Supply Stash guarda so id e quantidade. Item forjado (com "raridade") ou gasto
+	// (durabilidade abaixo de 100) nunca entra, para nao apagar a forja nem devolver o item consertado.
+	if (taryryiForjado() || taryryiDurabilidadeGasta()) {
+		return false;
+	}
 	const auto isContainerAndHasSomethingInside = (getContainer() != nullptr) && (!getContainer()->getItemList().empty());
 	return (isStowable() || isContainerAndHasSomethingInside);
 }
@@ -3569,7 +3574,39 @@ bool Item::hasMarketAttributes() const {
 		}
 	}
 
+	// Taryryi World: item gasto (durabilidade abaixo de 100) nao vai ao Market nem aparece para venda ao NPC
+	if (taryryiDurabilidadeGasta()) {
+		return false;
+	}
+
 	return !hasImbuements() && !isStoreItem() && !hasOwner();
+}
+
+// Taryryi World: o forja_e_refino.lua grava a durabilidade (0 a 100) no atributo customizado "durabilidade".
+// Item sem o atributo (loot novo, item comum) conta como 100%: so e gasto quando o atributo existe e e menor que 100.
+bool Item::taryryiDurabilidadeGasta() const {
+	const CustomAttribute* attr = getCustomAttribute("durabilidade");
+	if (!attr) {
+		return false;
+	}
+	int64_t valor = 100;
+	if (attr->hasValue<int64_t>()) {
+		valor = attr->getInteger();
+	} else if (attr->hasValue<double>()) {
+		valor = static_cast<int64_t>(attr->getDouble());
+	} else if (attr->hasValue<std::string>()) {
+		const std::string &texto = attr->getString();
+		if (texto.empty() || texto.find_first_not_of("0123456789") != std::string::npos) {
+			return false;
+		}
+		valor = std::stoll(texto);
+	}
+	return valor < 100;
+}
+
+// Taryryi World: item forjado = tem o atributo customizado "raridade" (forja_e_refino.lua)
+bool Item::taryryiForjado() const {
+	return getCustomAttribute("raridade") != nullptr;
 }
 
 bool Item::isInsideDepot(bool includeInbox /* = false*/) {
