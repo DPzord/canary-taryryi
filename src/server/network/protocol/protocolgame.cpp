@@ -10641,9 +10641,10 @@ void ProtocolGame::sendMonkData(MonkData_t type, uint8_t value) {
 
 	msg.addByte(enumToValue(type)); // Type of monk data (e.g., Harmony, Serenity)
 
-	// Taryryi World: formato oficial do 15.x (igual ao Canary upstream). A Virtude vai como
-	// contagem (u8) + id da magia (u16); com 1 byte so, o cliente perdia o resto do pacote de login.
-	if (type == MonkData_t::Virtue) {
+	// Taryryi World: a Virtude depende do cliente. O cliente oficial 15.11 le 1 byte (formato antigo);
+	// o OTClient Redemption le contagem (u8) + id da magia (u16), formato das versoes mais novas.
+	// Mandar o formato errado desalinha o pacote de login (o oficial cai; o OTClient perde a lista de VIP).
+	if (type == MonkData_t::Virtue && isOTC) {
 		uint16_t spellId = 0;
 		switch (static_cast<Virtue_t>(value)) {
 			case Virtue_t::Harmony:
