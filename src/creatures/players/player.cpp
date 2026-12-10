@@ -7186,27 +7186,28 @@ double Player::getLostPercent() const {
 		return std::max<int32_t>(0, deathLosePercent) / 100.;
 	}
 
-	bool isRetro = g_configManager().getBoolean(TOGGLE_SERVER_IS_RETRO);
-	const auto factor = (isRetro ? 6.31 : 8);
-	double percentReduction = (blessingCount * factor) / 100.;
+	// Taryryi World (10/12/2026): 3% por bencao classica (ids 2 a 8, maximo 21%), sem a reducao
+	// da promocao, mais a Bencao da Store gravada pelo Lua no storage 89481 (0, 20, 50 ou 80),
+	// ignorada com Red ou Black Skull. Teto de 95%. Vale para XP, skills e nivel magico.
+	double percentReduction = (blessingCount * 3) / 100.;
+	const auto playerSkull = getSkull();
+	if (playerSkull != Skulls_t::SKULL_RED && playerSkull != Skulls_t::SKULL_BLACK) {
+		const int32_t storeBlessing = getStorageValue(89481);
+		if (storeBlessing == 20 || storeBlessing == 50 || storeBlessing == 80) {
+			percentReduction += storeBlessing / 100.;
+		}
+	}
+	percentReduction = std::min<double>(percentReduction, 0.95);
 
 	double lossPercent;
 	if (level >= 24) {
 		const double tmpLevel = level + (levelPercent / 100.);
 		lossPercent = ((tmpLevel + 50) * 50 * ((tmpLevel * tmpLevel) - (5 * tmpLevel) + 8)) / experience;
 	} else {
-		percentReduction = (percentReduction >= 0.40 ? 0.50 : percentReduction);
 		lossPercent = 10;
 	}
 
-	g_logger().debug("[{}] - lossPercent {}", __FUNCTION__, lossPercent);
-	g_logger().debug("[{}] - before promotion {}", __FUNCTION__, percentReduction);
-
-	if (isPromoted()) {
-		percentReduction += 30 / 100.;
-		g_logger().debug("[{}] - after promotion {}", __FUNCTION__, percentReduction);
-	}
-
+	g_logger().debug("[{}] - lossPercent {}, reduction {}", __FUNCTION__, lossPercent, percentReduction);
 	g_logger().debug("[{}] - total lost percent {}", __FUNCTION__, (lossPercent * (1 - percentReduction)) / 100.);
 
 	return (lossPercent * (1 - percentReduction)) / 100.;
