@@ -10640,7 +10640,33 @@ void ProtocolGame::sendMonkData(MonkData_t type, uint8_t value) {
 	msg.addByte(0xC1); // Custom opcode for monk data
 
 	msg.addByte(enumToValue(type)); // Type of monk data (e.g., Harmony, Serenity)
-	msg.addByte(value); // The value associated (e.g., enabled/disabled)
+
+	// Taryryi World: formato oficial do 15.x (igual ao Canary upstream). A Virtude vai como
+	// contagem (u8) + id da magia (u16); com 1 byte so, o cliente perdia o resto do pacote de login.
+	if (type == MonkData_t::Virtue) {
+		uint16_t spellId = 0;
+		switch (static_cast<Virtue_t>(value)) {
+			case Virtue_t::Harmony:
+				spellId = 274;
+				break;
+			case Virtue_t::Justice:
+				spellId = 275;
+				break;
+			case Virtue_t::Sustain:
+				spellId = 276;
+				break;
+			default:
+				break;
+		}
+		msg.addByte(spellId != 0 ? 0x01 : 0x00);
+		if (spellId != 0) {
+			msg.add<uint16_t>(spellId);
+		}
+	} else if (type == MonkData_t::Serenity) {
+		msg.addByte(value != 0 ? 0x01 : 0x00);
+	} else {
+		msg.addByte(value); // Harmony: quantidade de cargas
+	}
 
 	writeToOutputBuffer(msg); // Sends the message to the client
 }
