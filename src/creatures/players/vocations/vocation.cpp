@@ -272,7 +272,9 @@ uint64_t Vocation::getReqSkillTries(uint8_t skill, uint16_t level) {
 		return it->second;
 	}
 
-	const auto tries = static_cast<uint64_t>(skillBase[skill] * std::pow(static_cast<double>(skillMultipliers[skill]), level - (minSkillLevel + 1)));
+	// Taryryi World: teto seguro (1e17) antes do cast, evita comportamento indefinido com multiplicadores altos
+	const double reqTries = std::min<double>(skillBase[skill] * std::pow(static_cast<double>(skillMultipliers[skill]), level - (minSkillLevel + 1)), 1e17);
+	const auto tries = static_cast<uint64_t>(reqTries);
 	cacheSkill[skill][level] = tries;
 	return tries;
 }
